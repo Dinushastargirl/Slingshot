@@ -8,17 +8,31 @@
   --foreground: #e3e3e3;
 }
 
-body {
-  background-color: var(--background);
-  color: var(--foreground);
+html, body, #root {
+  height: 100%;
+  width: 100%;
   margin: 0;
   padding: 0;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  font-family: 'Roboto', sans-serif;
 }
 
-/* Custom Scrollbar for side panels */
+/* Ensure the app takes up the full dynamic viewport */
+.app-container {
+  height: 100dvh;
+  width: 100vw;
+  display: flex;
+  overflow: hidden;
+}
+
+/* Custom Scrollbar */
 ::-webkit-scrollbar {
   width: 4px;
 }
@@ -36,17 +50,6 @@ body {
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* Animations */
-@keyframes pulse-soft {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.7; }
-}
-
-.animate-soft {
-  animation: pulse-soft 3s ease-in-out infinite;
-}
-
-/* Ensure canvas takes full priority */
 canvas {
   touch-action: none;
 }

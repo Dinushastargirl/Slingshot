@@ -9,6 +9,15 @@ import { getStrategicHint, TargetCandidate } from '../services/geminiService';
 import { Point, Bubble, Particle, BubbleColor, DebugInfo } from '../types';
 import { Loader2, Trophy, BrainCircuit, Play, MousePointerClick, Eye, Terminal, Target, Lightbulb, Monitor, Zap, AlertCircle, Camera } from 'lucide-react';
 
+// Safety helper for process.env
+const safeGetApiKey = () => {
+  try {
+    return typeof process !== 'undefined' ? process.env?.API_KEY : null;
+  } catch {
+    return null;
+  }
+};
+
 const PINCH_THRESHOLD = 0.05;
 const FRICTION = 0.998; 
 
@@ -66,9 +75,9 @@ const TacticalSlingshot: React.FC = () => {
   const selectedColorRef = useRef<BubbleColor>('red');
   
   const [hasStarted, setHasStarted] = useState(false);
-  const [loadingStatus, setLoadingStatus] = useState<string>("System Standby");
+  const [loadingStatus, setLoadingStatus] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
-  const [aiHint, setAiHint] = useState<string | null>("Initializing tactical engine...");
+  const [aiHint, setAiHint] = useState<string | null>("System ready. Awaiting initialization.");
   const [aiRationale, setAiRationale] = useState<string | null>(null);
   const [aimTarget, setAimTarget] = useState<Point | null>(null);
   const [score, setScore] = useState(0);
@@ -252,7 +261,7 @@ const TacticalSlingshot: React.FC = () => {
     setLoadingStatus("Verifying Vision Engine...");
 
     if (!window.Hands || !window.Camera) {
-        setError("AI Vision scripts failed to load. Please check your internet connection.");
+        setError("AI Vision scripts failed to load. Please refresh or check connection.");
         return;
     }
 
@@ -407,17 +416,19 @@ const TacticalSlingshot: React.FC = () => {
     });
     
     camera.start().catch((e: any) => {
-        setError("Camera Access Denied. Please ensure permissions are enabled and no other app is using the camera.");
+        setError("Camera Access Denied. Check permissions in browser settings.");
     });
   };
 
+  const apiKey = safeGetApiKey();
+
   return (
-    <div className="flex w-full h-screen bg-[#0a0a0a] overflow-hidden font-roboto text-[#e3e3e3]">
+    <div className="app-container flex w-full h-full bg-[#0a0a0a] overflow-hidden font-roboto text-[#e3e3e3]">
       {/* Mobile Block */}
       <div className="fixed inset-0 z-[100] bg-[#121212] flex flex-col items-center justify-center p-8 text-center md:hidden">
          <Monitor className="w-16 h-16 text-[#ef5350] mb-6 animate-pulse" />
          <h2 className="text-2xl font-bold text-[#e3e3e3] mb-4">Desktop View Required</h2>
-         <p className="text-white/40 max-w-xs">AI Vision requires high performance and horizontal screen space.</p>
+         <p className="text-white/40 max-w-xs">AI Vision requires higher performance and screen space.</p>
       </div>
 
       {/* Start Overlay */}
@@ -428,7 +439,7 @@ const TacticalSlingshot: React.FC = () => {
                       <Zap className="w-10 h-10 text-[#42a5f5]" />
                   </div>
                   <h1 className="text-4xl font-black mb-4 tracking-tighter uppercase">TACTICAL SLINGSHOT</h1>
-                  <p className="text-white/60 mb-10 text-sm leading-relaxed">Prepare for a strategic bubble shooter where Advanced AI acts as your tactical co-pilot. Requires camera access for AI Vision.</p>
+                  <p className="text-white/60 mb-10 text-sm leading-relaxed">Prepare for a strategic bubble shooter where Advanced AI acts as your tactical co-pilot. Uses your camera for hand tracking.</p>
                   
                   {error ? (
                       <div className="flex items-center gap-3 p-4 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-400 text-xs text-left mb-6">
@@ -442,7 +453,7 @@ const TacticalSlingshot: React.FC = () => {
                     className="group relative w-full py-4 bg-[#42a5f5] hover:bg-[#64b5f6] text-black font-black uppercase tracking-[0.2em] rounded-2xl transition-all duration-300 shadow-xl shadow-[#42a5f5]/20 flex items-center justify-center gap-3"
                   >
                     <Play className="w-5 h-5 fill-current" />
-                    Initialize Tactical System
+                    Initialize System
                   </button>
                   <p className="mt-6 text-[10px] text-white/20 uppercase tracking-widest font-bold">Secure Local Vision Environment</p>
               </div>
@@ -450,7 +461,7 @@ const TacticalSlingshot: React.FC = () => {
       )}
 
       {/* Game Area */}
-      <div ref={gameContainerRef} className="flex-1 relative h-full overflow-hidden min-h-[600px]">
+      <div ref={gameContainerRef} className="flex-1 relative h-full overflow-hidden min-h-[600px] bg-[#0a0a0a]">
         <video ref={videoRef} className="absolute hidden" playsInline />
         <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
 
@@ -469,21 +480,16 @@ const TacticalSlingshot: React.FC = () => {
              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-[#42a5f5]/20 p-2 rounded-full backdrop-blur-md">
                 <BrainCircuit className="w-6 h-6 text-[#42a5f5] animate-pulse" />
              </div>
-             <p className="mt-8 text-[#42a5f5] font-black text-[10px] tracking-[0.3em] uppercase">Tactical Scan</p>
           </div>
         )}
 
-        <div className="absolute top-6 left-6 z-40 flex flex-col gap-3">
+        <div className="absolute top-6 left-6 z-40 flex flex-col gap-3 pointer-events-none">
             <div className="bg-black/60 backdrop-blur-xl p-5 rounded-[28px] border border-white/10 shadow-2xl flex items-center gap-4 min-w-[200px]">
                 <div className="bg-[#42a5f5]/20 p-3 rounded-full"><Trophy className="w-6 h-6 text-[#42a5f5]" /></div>
                 <div>
                     <p className="text-[10px] text-white/50 uppercase tracking-widest font-bold">Score</p>
                     <p className="text-3xl font-black text-white">{score.toLocaleString()}</p>
                 </div>
-            </div>
-            <div className="bg-white/5 backdrop-blur-lg p-3 rounded-[20px] border border-white/5 flex items-center gap-3">
-                <p className="text-[10px] text-white/40 uppercase tracking-widest font-bold ml-2">Best:</p>
-                <p className="text-sm font-bold text-[#ffd54f]">{highScore.toLocaleString()}</p>
             </div>
         </div>
 
@@ -493,7 +499,7 @@ const TacticalSlingshot: React.FC = () => {
                     COLOR_KEYS.filter(c => availableColors.includes(c)).map(color => {
                         const isSelected = selectedColor === color, isRec = aiRecommendedColor === color, conf = COLOR_CONFIG[color];
                         return (
-                            <button key={color} onClick={() => setSelectedColor(color)} className={`relative w-14 h-14 rounded-full transition-all duration-300 transform ${isSelected ? 'scale-125 z-10' : 'opacity-40 hover:opacity-100 hover:scale-110'}`} style={{ background: `radial-gradient(circle at 35% 35%, ${conf.hex}, ${adjustColor(conf.hex, -60)})`, boxShadow: isSelected ? `0 0 30px ${conf.hex}, inset 0 -4px 4px rgba(0,0,0,0.3)` : 'none' }}>
+                            <button key={color} onClick={() => setSelectedColor(color)} className={`relative w-14 h-14 rounded-full transition-all duration-300 transform ${isSelected ? 'scale-125 z-10' : 'opacity-40 hover:opacity-100'}`} style={{ background: `radial-gradient(circle at 35% 35%, ${conf.hex}, ${adjustColor(conf.hex, -60)})`, boxShadow: isSelected ? `0 0 30px ${conf.hex}, inset 0 -4px 4px rgba(0,0,0,0.3)` : 'none' }}>
                                 {isRec && <span className="absolute -top-1 -right-1 w-6 h-6 bg-white text-black text-[10px] font-black flex items-center justify-center rounded-full shadow-xl">!</span>}
                             </button>
                         )
@@ -504,7 +510,7 @@ const TacticalSlingshot: React.FC = () => {
       </div>
 
       {/* Side Panel */}
-      <div className="w-[400px] bg-black/40 backdrop-blur-3xl border-l border-white/5 flex flex-col h-full overflow-hidden">
+      <div className="w-[380px] flex-shrink-0 bg-black/40 backdrop-blur-3xl border-l border-white/5 flex flex-col h-full overflow-hidden">
         <div className="p-6 border-b-4 transition-colors duration-500" style={{ backgroundColor: '#111', borderColor: aiRecommendedColor ? COLOR_CONFIG[aiRecommendedColor].hex : '#222' }}>
              <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
@@ -514,10 +520,10 @@ const TacticalSlingshot: React.FC = () => {
                 {isAiThinking && <Loader2 className="w-5 h-5 animate-spin text-white/30" />}
              </div>
              
-             {!process.env.API_KEY ? (
+             {!apiKey ? (
                  <div className="p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-2xl flex gap-3">
                      <AlertCircle className="w-5 h-5 text-yellow-500 shrink-0" />
-                     <p className="text-[10px] text-yellow-200 uppercase font-bold tracking-wider leading-relaxed">Strategy engine offline. Check environment.</p>
+                     <p className="text-[10px] text-yellow-200 uppercase font-bold tracking-wider leading-relaxed">Strategy engine offline. Check environment config.</p>
                  </div>
              ) : (
                 <>
@@ -548,15 +554,15 @@ const TacticalSlingshot: React.FC = () => {
                         <div className="text-xl text-[#42a5f5] font-black font-mono">{debugInfo?.latency || 0}ms</div>
                      </div>
                      <div className="bg-white/5 p-4 rounded-2xl border border-white/5">
-                        <p className="text-[10px] text-white/30 mb-1 uppercase font-bold">Timestamp</p>
-                        <div className="text-xs text-white/60 font-mono mt-2">{debugInfo?.timestamp || '--:--'}</div>
+                        <p className="text-[10px] text-white/30 mb-1 uppercase font-bold">Best</p>
+                        <div className="text-xl text-white font-black font-mono">{highScore.toLocaleString()}</div>
                      </div>
                 </div>
             </div>
         </div>
         
         <div className="p-6 bg-black/60 border-t border-white/5 text-center">
-            <p className="text-[10px] text-white/20 font-black uppercase tracking-[0.3em]">Tactical Analysis Engine v1.0</p>
+            <p className="text-[10px] text-white/20 font-black uppercase tracking-[0.3em]">Tactical Engine v1.1</p>
         </div>
       </div>
     </div>
