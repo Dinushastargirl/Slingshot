@@ -5,11 +5,11 @@
 */
 
 import React from 'react';
-import TacticalSlingshot from './components/GeminiSlingshot';
+import TacticalSlingshot from './components/GeminiSlingshot.tsx';
 
 const App: React.FC = () => {
   return (
-    <div className="w-full h-full">
+    <div className="w-full h-full bg-[#0a0a0a]">
       <TacticalSlingshot />
     </div>
   );

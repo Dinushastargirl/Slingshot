@@ -19,12 +19,21 @@ export interface TargetCandidate {
   description: string;
 }
 
+const getApiKey = () => {
+  try {
+    return typeof process !== 'undefined' ? process.env?.API_KEY : null;
+  } catch {
+    return null;
+  }
+};
+
 export const getStrategicHint = async (
   imageBase64: string,
   validTargets: TargetCandidate[],
   dangerRow: number
 ): Promise<AiResponse> => {
   const startTime = performance.now();
+  const apiKey = getApiKey();
   
   // Default debug info container
   const debug: DebugInfo = {
@@ -35,18 +44,18 @@ export const getStrategicHint = async (
     timestamp: new Date().toLocaleTimeString()
   };
 
-  if (!process.env.API_KEY) {
+  if (!apiKey) {
     return {
-        hint: { message: "Environment API Key missing." },
-        debug: { ...debug, error: "API Key Missing" }
+        hint: { message: "Strategy engine configuration missing." },
+        debug: { ...debug, error: "API Key Unavailable" }
     };
   }
 
-  // Initialize Gemini Client just-in-time
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  // Initialize Client just-in-time
+  const ai = new GoogleGenAI({ apiKey });
 
   // Local Heuristic Fallback
-  const getBestLocalTarget = (msg: string = "No clear shots—play defensively."): StrategicHint => {
+  const getBestLocalTarget = (msg: string = "Target detected via local sensors."): StrategicHint => {
     if (validTargets.length > 0) {
         const best = [...validTargets].sort((a,b) => {
             const scoreA = a.size * a.pointsPerBubble;
@@ -55,7 +64,7 @@ export const getStrategicHint = async (
         })[0];
         
         return {
-            message: `Fallback: Select ${best.color.toUpperCase()} at Row ${best.row}`,
+            message: `Manual Override: Targeting ${best.color.toUpperCase()}`,
             rationale: "Selected based on highest potential cluster score available locally.",
             targetRow: best.row,
             targetCol: best.col,
@@ -68,35 +77,26 @@ export const getStrategicHint = async (
   const hasDirectTargets = validTargets.length > 0;
   const targetListStr = hasDirectTargets 
     ? validTargets.map(t => 
-        `- OPTION: Select ${t.color.toUpperCase()} (${t.pointsPerBubble} pts/bubble) -> Target [Row ${t.row}, Col ${t.col}]. Cluster Size: ${t.size}. Total Value: ${t.size * t.pointsPerBubble}.`
+        `- OPTION: Select ${t.color.toUpperCase()} (${t.pointsPerBubble} pts) -> Target [R${t.row}, C${t.col}]. Cluster Size: ${t.size}.`
       ).join("\n")
     : "NO MATCHES AVAILABLE. Suggest a color to set up a future combo.";
   
   debug.promptContext = targetListStr;
 
   const prompt = `
-    You are a strategic gaming AI analyzing a Bubble Shooter game where the player can CHOOSE their projectile color.
-    I have provided a screenshot of the current board and a list of valid targets for all available colors.
-
-    ### GAME STATE
-    - Danger Level: ${dangerRow >= 6 ? "CRITICAL (Bubbles near bottom!)" : "Stable"}
-    
-    ### SCORING RULES
-    - Red: 100 pts, Blue: 150 pts, Green: 200 pts, Yellow: 250 pts, Purple: 300 pts, Orange: 500 pts.
-
-    ### AVAILABLE MOVES
-    ${targetListStr}
-
-    ### YOUR TASK
+    You are a strategic gaming AI for a Bubble Shooter game.
     Analyze the visual board state and choose the absolute best color and target for the player.
-    Prioritize high-value colors (Orange/Purple) or clearing large clusters to drop bubbles below.
-    If Danger is CRITICAL, prioritize clearing the lowest bubbles.
+    Prioritize high-value colors (Orange/Purple) or clearing large clusters.
+    If bubbles are near the bottom (Danger Level High), prioritize clearing the lowest bubbles.
+
+    ### MOVES
+    ${targetListStr}
 
     ### OUTPUT FORMAT
     Return RAW JSON only.
     {
-      "message": "Short operational directive",
-      "rationale": "One sentence explaining the benefit",
+      "message": "Operational directive",
+      "rationale": "One sentence rationale",
       "recommendedColor": "red|blue|green|yellow|purple|orange",
       "targetRow": integer,
       "targetCol": integer
@@ -121,7 +121,7 @@ export const getStrategicHint = async (
       },
       config: {
         maxOutputTokens: 1024,
-        temperature: 0.2,
+        temperature: 0.1,
         responseMimeType: "application/json"
       }
     });
@@ -142,7 +142,7 @@ export const getStrategicHint = async (
         if (!isNaN(r) && !isNaN(c) && json.recommendedColor) {
             return {
                 hint: {
-                    message: json.message || "Strategic shot detected.",
+                    message: json.message || "Strategic shot calculated.",
                     rationale: json.rationale,
                     targetRow: r,
                     targetCol: c,
@@ -152,22 +152,22 @@ export const getStrategicHint = async (
             };
         }
         return {
-            hint: getBestLocalTarget("AI returned invalid coordinates"),
-            debug: { ...debug, error: "Invalid Coordinates in JSON" }
+            hint: getBestLocalTarget(),
+            debug: { ...debug, error: "AI response schema mismatch" }
         };
 
     } catch (e: any) {
         return {
-            hint: getBestLocalTarget("AI response parse error"),
-            debug: { ...debug, error: `JSON Parse Error: ${e.message}` }
+            hint: getBestLocalTarget(),
+            debug: { ...debug, error: `JSON Parse: ${e.message}` }
         };
     }
   } catch (error: any) {
     const endTime = performance.now();
     debug.latency = Math.round(endTime - startTime);
     return {
-        hint: getBestLocalTarget("AI Service Unreachable"),
-        debug: { ...debug, error: error.message || "Unknown API Error" }
+        hint: getBestLocalTarget(),
+        debug: { ...debug, error: error.message || "Tactical Engine Error" }
     };
   }
 };
