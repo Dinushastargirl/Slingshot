@@ -7,10 +7,9 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { getStrategicHint, TargetCandidate } from '../services/geminiService';
 import { Point, Bubble, Particle, BubbleColor, DebugInfo } from '../types';
-import { Loader2, Trophy, BrainCircuit, Play, MousePointerClick, Eye, Terminal, Target, Lightbulb, Monitor, Zap } from 'lucide-react';
+import { Loader2, Trophy, BrainCircuit, Play, MousePointerClick, Eye, Terminal, Target, Lightbulb, Monitor, Zap, AlertCircle, Camera } from 'lucide-react';
 
 const PINCH_THRESHOLD = 0.05;
-const GRAVITY = 0.0; 
 const FRICTION = 0.998; 
 
 const BUBBLE_RADIUS = 22;
@@ -46,7 +45,7 @@ const adjustColor = (color: string, amount: number) => {
     return "#" + componentToHex(r) + componentToHex(g) + componentToHex(b);
 };
 
-const GeminiSlingshot: React.FC = () => {
+const TacticalSlingshot: React.FC = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gameContainerRef = useRef<HTMLDivElement>(null);
@@ -66,8 +65,10 @@ const GeminiSlingshot: React.FC = () => {
   const captureRequestRef = useRef<boolean>(false);
   const selectedColorRef = useRef<BubbleColor>('red');
   
-  const [loading, setLoading] = useState(true);
-  const [aiHint, setAiHint] = useState<string | null>("Initializing strategy engine...");
+  const [hasStarted, setHasStarted] = useState(false);
+  const [loadingStatus, setLoadingStatus] = useState<string>("System Standby");
+  const [error, setError] = useState<string | null>(null);
+  const [aiHint, setAiHint] = useState<string | null>("Initializing tactical engine...");
   const [aiRationale, setAiRationale] = useState<string | null>(null);
   const [aimTarget, setAimTarget] = useState<Point | null>(null);
   const [score, setScore] = useState(0);
@@ -79,14 +80,14 @@ const GeminiSlingshot: React.FC = () => {
   const [debugInfo, setDebugInfo] = useState<DebugInfo | null>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem('gemini_slingshot_high_score');
+    const saved = localStorage.getItem('tactical_slingshot_high_score');
     if (saved) setHighScore(parseInt(saved, 10));
   }, []);
 
   useEffect(() => {
     if (score > highScore) {
       setHighScore(score);
-      localStorage.setItem('gemini_slingshot_high_score', score.toString());
+      localStorage.setItem('tactical_slingshot_high_score', score.toString());
     }
   }, [score, highScore]);
 
@@ -138,58 +139,6 @@ const GeminiSlingshot: React.FC = () => {
     }
   };
 
-  const isPathClear = (target: Bubble) => {
-    if (!anchorPos.current) return false;
-    const startX = anchorPos.current.x, startY = anchorPos.current.y;
-    const dx = target.x - startX, dy = target.y - startY;
-    const distance = Math.sqrt(dx * dx + dy * dy);
-    const steps = Math.ceil(distance / (BUBBLE_RADIUS / 2)); 
-    for (let i = 1; i < steps - 2; i++) { 
-        const t = i / steps;
-        const cx = startX + dx * t, cy = startY + dy * t;
-        for (const b of bubbles.current) {
-            if (!b.active || b.id === target.id) continue;
-            const distSq = Math.pow(cx - b.x, 2) + Math.pow(cy - b.y, 2);
-            if (distSq < Math.pow(BUBBLE_RADIUS * 1.8, 2)) return false; 
-        }
-    }
-    return true;
-  };
-
-  const getAllReachableClusters = (): TargetCandidate[] => {
-    const activeBubbles = bubbles.current.filter(b => b.active);
-    const uniqueColors = Array.from(new Set(activeBubbles.map(b => b.color))) as BubbleColor[];
-    const allClusters: TargetCandidate[] = [];
-
-    for (const color of uniqueColors) {
-        const visited = new Set<string>();
-        for (const b of activeBubbles) {
-            if (b.color !== color || visited.has(b.id)) continue;
-            const clusterMembers: Bubble[] = [];
-            const queue = [b];
-            visited.add(b.id);
-            while (queue.length > 0) {
-                const curr = queue.shift()!;
-                clusterMembers.push(curr);
-                const neighbors = activeBubbles.filter(n => !visited.has(n.id) && n.color === color && isNeighbor(curr, n));
-                neighbors.forEach(n => { visited.add(n.id); queue.push(n); });
-            }
-            clusterMembers.sort((a,b) => b.y - a.y); 
-            const hittableMember = clusterMembers.find(m => isPathClear(m));
-            if (hittableMember) {
-                const xPct = hittableMember.x / (gameContainerRef.current?.clientWidth || window.innerWidth);
-                allClusters.push({
-                    id: hittableMember.id, color: color, size: clusterMembers.length,
-                    row: hittableMember.row, col: hittableMember.col,
-                    pointsPerBubble: COLOR_CONFIG[color].points,
-                    description: xPct < 0.33 ? "Left" : xPct > 0.66 ? "Right" : "Center"
-                });
-            }
-        }
-    }
-    return allClusters;
-  };
-
   const checkMatches = (startBubble: Bubble) => {
     const toCheck = [startBubble], visited = new Set<string>(), matches: Bubble[] = [];
     const targetColor = startBubble.color;
@@ -227,15 +176,31 @@ const GeminiSlingshot: React.FC = () => {
     isAiThinkingRef.current = true;
     setIsAiThinking(true);
     setAiHint("Analyzing tactical options...");
-    setAiRationale(null);
-    setAiRecommendedColor(null);
-    setAimTarget(null);
+    
+    const validTargets: TargetCandidate[] = [];
+    const visited = new Set<string>();
+    bubbles.current.filter(b => b.active).forEach(b => {
+        if (visited.has(b.id)) return;
+        const cluster: Bubble[] = [];
+        const q = [b];
+        visited.add(b.id);
+        while (q.length > 0) {
+            const curr = q.shift()!;
+            cluster.push(curr);
+            bubbles.current.filter(n => n.active && n.color === b.color && !visited.has(n.id) && isNeighbor(curr, n))
+                .forEach(n => { visited.add(n.id); q.push(n); });
+        }
+        validTargets.push({
+            id: b.id, color: b.color, size: cluster.length, row: b.row, col: b.col,
+            pointsPerBubble: COLOR_CONFIG[b.color].points,
+            description: b.col < GRID_COLS / 3 ? "Left" : b.col > 2 * GRID_COLS / 3 ? "Right" : "Center"
+        });
+    });
 
-    const allClusters = getAllReachableClusters();
     const maxRow = bubbles.current.reduce((max, b) => b.active ? Math.max(max, b.row) : max, 0);
     const canvasWidth = canvasRef.current?.width || 1000;
 
-    getStrategicHint(screenshot, allClusters, maxRow).then(aiResponse => {
+    getStrategicHint(screenshot, validTargets, maxRow).then(aiResponse => {
         const { hint, debug } = aiResponse;
         setDebugInfo(debug);
         setAiHint(hint.message);
@@ -281,25 +246,33 @@ const GeminiSlingshot: React.FC = () => {
     ctx.stroke();
   };
 
-  useEffect(() => {
+  const startSystems = async () => {
     if (!videoRef.current || !canvasRef.current || !gameContainerRef.current) return;
+    setHasStarted(true);
+    setLoadingStatus("Verifying Vision Engine...");
+
+    if (!window.Hands || !window.Camera) {
+        setError("AI Vision scripts failed to load. Please check your internet connection.");
+        return;
+    }
+
     const video = videoRef.current, canvas = canvasRef.current, container = gameContainerRef.current;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
-    canvas.width = container.clientWidth;
-    canvas.height = container.clientHeight;
+
+    canvas.width = container.clientWidth || window.innerWidth;
+    canvas.height = container.clientHeight || window.innerHeight;
     anchorPos.current = { x: canvas.width / 2, y: canvas.height - SLINGSHOT_BOTTOM_OFFSET };
     ballPos.current = { ...anchorPos.current };
     initGrid(canvas.width);
 
-    let camera: any = null, hands: any = null;
-    const onResults = (results: any) => {
-      setLoading(false);
-      if (canvas.width !== container.clientWidth || canvas.height !== container.clientHeight) {
-        canvas.width = container.clientWidth;
-        canvas.height = container.clientHeight;
-        anchorPos.current = { x: canvas.width / 2, y: canvas.height - SLINGSHOT_BOTTOM_OFFSET };
-      }
+    setLoadingStatus("Activating Camera...");
+    
+    let hands = new window.Hands({ locateFile: (f: string) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+    
+    hands.onResults((results: any) => {
+      setLoadingStatus("");
       ctx.save();
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
@@ -317,11 +290,6 @@ const GeminiSlingshot: React.FC = () => {
            window.drawConnectors(ctx, landmarks, window.HAND_CONNECTIONS, {color: '#669df6', lineWidth: 1});
            window.drawLandmarks(ctx, landmarks, {color: '#aecbfa', lineWidth: 1, radius: 2});
         }
-        ctx.beginPath();
-        ctx.arc(handPos.x, handPos.y, 20, 0, Math.PI * 2);
-        ctx.strokeStyle = pinchDist < PINCH_THRESHOLD ? '#66bb6a' : '#ffffff';
-        ctx.lineWidth = 2;
-        ctx.stroke();
       }
       
       const isLocked = isAiThinkingRef.current;
@@ -357,31 +325,24 @@ const GeminiSlingshot: React.FC = () => {
       }
 
       if (isFlying.current) {
-        if (performance.now() - flightStartTime.current > 5000) {
-            isFlying.current = false; ballPos.current = { ...anchorPos.current }; ballVel.current = { x: 0, y: 0 };
-        } else {
-            const steps = Math.ceil(Math.sqrt(ballVel.current.x ** 2 + ballVel.current.y ** 2) / (BUBBLE_RADIUS * 0.8)); 
-            let collision = false;
-            for (let i = 0; i < steps; i++) {
-                ballPos.current.x += ballVel.current.x / steps; ballPos.current.y += ballVel.current.y / steps;
-                if (ballPos.current.x < BUBBLE_RADIUS || ballPos.current.x > canvas.width - BUBBLE_RADIUS) {
-                    ballVel.current.x *= -1; ballPos.current.x = Math.max(BUBBLE_RADIUS, Math.min(canvas.width - BUBBLE_RADIUS, ballPos.current.x));
-                }
-                if (ballPos.current.y < BUBBLE_RADIUS) { collision = true; break; }
+        const steps = 10;
+        for (let i = 0; i < steps; i++) {
+            ballPos.current.x += ballVel.current.x / steps; ballPos.current.y += ballVel.current.y / steps;
+            if (ballPos.current.x < BUBBLE_RADIUS || ballPos.current.x > canvas.width - BUBBLE_RADIUS) ballVel.current.x *= -1;
+            
+            let collision = ballPos.current.y < BUBBLE_RADIUS;
+            if (!collision) {
                 for (const b of bubbles.current) {
                     if (b.active && Math.sqrt(Math.pow(ballPos.current.x - b.x, 2) + Math.pow(ballPos.current.y - b.y, 2)) < BUBBLE_RADIUS * 1.8) {
                         collision = true; break;
                     }
                 }
-                if (collision) break;
             }
-            ballVel.current.x *= FRICTION; ballVel.current.y *= FRICTION;
             if (collision) {
                 isFlying.current = false;
                 let bestDist = Infinity, bestRow = 0, bestCol = 0, bestX = 0, bestY = 0;
                 for (let r = 0; r < GRID_ROWS + 5; r++) {
-                    const cols = r % 2 !== 0 ? GRID_COLS - 1 : GRID_COLS;
-                    for (let c = 0; c < cols; c++) {
+                    for (let c = 0; c < (r % 2 !== 0 ? GRID_COLS - 1 : GRID_COLS); c++) {
                         const { x, y } = getBubblePos(r, c, canvas.width);
                         if (bubbles.current.some(b => b.active && b.row === r && b.col === c)) continue;
                         const dist = Math.sqrt(Math.pow(ballPos.current.x - x, 2) + Math.pow(ballPos.current.y - y, 2));
@@ -392,9 +353,11 @@ const GeminiSlingshot: React.FC = () => {
                 bubbles.current.push(nb); checkMatches(nb); updateAvailableColors();
                 ballPos.current = { ...anchorPos.current }; ballVel.current = { x: 0, y: 0 };
                 captureRequestRef.current = true;
+                break;
             }
-            if (ballPos.current.y > canvas.height) { isFlying.current = false; ballPos.current = { ...anchorPos.current }; }
         }
+        ballVel.current.x *= FRICTION; ballVel.current.y *= FRICTION;
+        if (ballPos.current.y > canvas.height) { isFlying.current = false; ballPos.current = { ...anchorPos.current }; }
       }
 
       bubbles.current.forEach(b => {
@@ -403,33 +366,25 @@ const GeminiSlingshot: React.FC = () => {
           drawBubble(ctx, b.x, b.y, BUBBLE_RADIUS - 1, b.color, !!isTarget);
       });
 
-      const cat = aimTargetRef.current, thi = isAiThinkingRef.current, csc = selectedColorRef.current;
-      if (cat && !isFlying.current && (!aiRecommendedColor || aiRecommendedColor === csc) || thi) {
+      if ((aimTargetRef.current && !isFlying.current) || isAiThinkingRef.current) {
           ctx.save();
-          const hc = thi ? '#a8c7fa' : COLOR_CONFIG[csc].hex; 
-          ctx.shadowBlur = 15; ctx.shadowColor = hc;
+          const hc = isAiThinkingRef.current ? '#a8c7fa' : COLOR_CONFIG[selectedColorRef.current].hex; 
           ctx.beginPath(); ctx.moveTo(anchorPos.current.x, anchorPos.current.y);
-          if (cat) ctx.lineTo(cat.x, cat.y); else ctx.lineTo(anchorPos.current.x, anchorPos.current.y - 200);
+          if (aimTargetRef.current) ctx.lineTo(aimTargetRef.current.x, aimTargetRef.current.y);
+          else ctx.lineTo(anchorPos.current.x, anchorPos.current.y - 200);
           ctx.setLineDash([20, 15]); ctx.lineDashOffset = -(performance.now() / 15) % 30;
-          ctx.strokeStyle = thi ? 'rgba(168, 199, 250, 0.5)' : hc; ctx.lineWidth = 4; ctx.stroke();
+          ctx.strokeStyle = isAiThinkingRef.current ? 'rgba(168, 199, 250, 0.5)' : hc; ctx.lineWidth = 4; ctx.stroke();
           ctx.restore();
       }
       
       const bc = isPinching.current ? '#fdd835' : 'rgba(255,255,255,0.4)';
       if (!isFlying.current) {
         ctx.beginPath(); ctx.moveTo(anchorPos.current.x - 35, anchorPos.current.y - 10); ctx.lineTo(ballPos.current.x, ballPos.current.y);
-        ctx.lineWidth = 5; ctx.strokeStyle = bc; ctx.lineCap = 'round'; ctx.stroke();
-      }
-      ctx.save(); if (isLocked && !isFlying.current) ctx.globalAlpha = 0.5;
-      drawBubble(ctx, ballPos.current.x, ballPos.current.y, BUBBLE_RADIUS, selectedColorRef.current);
-      ctx.restore();
-      if (!isFlying.current) {
+        ctx.lineWidth = 5; ctx.strokeStyle = bc; ctx.stroke();
         ctx.beginPath(); ctx.moveTo(ballPos.current.x, ballPos.current.y); ctx.lineTo(anchorPos.current.x + 35, anchorPos.current.y - 10);
-        ctx.lineWidth = 5; ctx.strokeStyle = bc; ctx.lineCap = 'round'; ctx.stroke();
+        ctx.lineWidth = 5; ctx.strokeStyle = bc; ctx.stroke();
       }
-      ctx.beginPath(); ctx.moveTo(anchorPos.current.x, canvas.height); ctx.lineTo(anchorPos.current.x, anchorPos.current.y + 40); 
-      ctx.lineTo(anchorPos.current.x - 40, anchorPos.current.y); ctx.moveTo(anchorPos.current.x, anchorPos.current.y + 40);
-      ctx.lineTo(anchorPos.current.x + 40, anchorPos.current.y); ctx.lineWidth = 10; ctx.strokeStyle = '#616161'; ctx.stroke();
+      drawBubble(ctx, ballPos.current.x, ballPos.current.y, BUBBLE_RADIUS, selectedColorRef.current);
 
       for (let i = particles.current.length - 1; i >= 0; i--) {
           const p = particles.current[i]; p.x += p.vx; p.y += p.vy; p.life -= 0.05;
@@ -440,41 +395,70 @@ const GeminiSlingshot: React.FC = () => {
 
       if (captureRequestRef.current) {
         captureRequestRef.current = false;
-        const off = document.createElement('canvas'); const sw = 480; const s = Math.min(1, sw / canvas.width);
-        off.width = canvas.width * s; off.height = canvas.height * s;
+        const off = document.createElement('canvas'); off.width = 480; off.height = 360;
         const octx = off.getContext('2d');
-        if (octx) { octx.drawImage(canvas, 0, 0, off.width, off.height); setTimeout(() => performAiAnalysis(off.toDataURL("image/jpeg", 0.6)), 0); }
+        if (octx) { octx.drawImage(canvas, 0, 0, off.width, off.height); performAiAnalysis(off.toDataURL("image/jpeg", 0.6)); }
       }
-    };
+    });
 
-    if (window.Hands) {
-      hands = new window.Hands({ locateFile: (f: string) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
-      hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
-      hands.onResults(onResults);
-      if (window.Camera) {
-        camera = new window.Camera(video, { onFrame: async () => { if (videoRef.current && hands) await hands.send({ image: videoRef.current }); }, width: 1280, height: 720 });
-        camera.start();
-      }
-    }
-    return () => { if (camera) camera.stop(); if (hands) hands.close(); };
-  }, [initGrid]);
+    const camera = new window.Camera(video, {
+      onFrame: async () => { if (videoRef.current) await hands.send({ image: videoRef.current }); },
+      width: 1280, height: 720
+    });
+    
+    camera.start().catch((e: any) => {
+        setError("Camera Access Denied. Please ensure permissions are enabled and no other app is using the camera.");
+    });
+  };
 
   return (
     <div className="flex w-full h-screen bg-[#0a0a0a] overflow-hidden font-roboto text-[#e3e3e3]">
+      {/* Mobile Block */}
       <div className="fixed inset-0 z-[100] bg-[#121212] flex flex-col items-center justify-center p-8 text-center md:hidden">
          <Monitor className="w-16 h-16 text-[#ef5350] mb-6 animate-pulse" />
          <h2 className="text-2xl font-bold text-[#e3e3e3] mb-4">Desktop View Required</h2>
+         <p className="text-white/40 max-w-xs">AI Vision requires high performance and horizontal screen space.</p>
       </div>
 
-      <div ref={gameContainerRef} className="flex-1 relative h-full overflow-hidden">
-        <video ref={videoRef} className="absolute hidden" playsInline />
-        <canvas ref={canvasRef} className="absolute inset-0" />
+      {/* Start Overlay */}
+      {!hasStarted && (
+          <div className="fixed inset-0 z-[60] bg-[#0a0a0a] flex flex-col items-center justify-center text-center">
+              <div className="max-w-md w-full p-10 bg-white/5 backdrop-blur-3xl rounded-[40px] border border-white/10 shadow-2xl">
+                  <div className="w-20 h-20 bg-[#42a5f5]/20 rounded-full flex items-center justify-center mx-auto mb-8">
+                      <Zap className="w-10 h-10 text-[#42a5f5]" />
+                  </div>
+                  <h1 className="text-4xl font-black mb-4 tracking-tighter uppercase">TACTICAL SLINGSHOT</h1>
+                  <p className="text-white/60 mb-10 text-sm leading-relaxed">Prepare for a strategic bubble shooter where Advanced AI acts as your tactical co-pilot. Requires camera access for AI Vision.</p>
+                  
+                  {error ? (
+                      <div className="flex items-center gap-3 p-4 bg-red-500/10 border border-red-500/20 rounded-2xl text-red-400 text-xs text-left mb-6">
+                          <AlertCircle className="w-5 h-5 shrink-0" />
+                          <p>{error}</p>
+                      </div>
+                  ) : null}
 
-        {loading && (
+                  <button 
+                    onClick={startSystems}
+                    className="group relative w-full py-4 bg-[#42a5f5] hover:bg-[#64b5f6] text-black font-black uppercase tracking-[0.2em] rounded-2xl transition-all duration-300 shadow-xl shadow-[#42a5f5]/20 flex items-center justify-center gap-3"
+                  >
+                    <Play className="w-5 h-5 fill-current" />
+                    Initialize Tactical System
+                  </button>
+                  <p className="mt-6 text-[10px] text-white/20 uppercase tracking-widest font-bold">Secure Local Vision Environment</p>
+              </div>
+          </div>
+      )}
+
+      {/* Game Area */}
+      <div ref={gameContainerRef} className="flex-1 relative h-full overflow-hidden min-h-[600px]">
+        <video ref={videoRef} className="absolute hidden" playsInline />
+        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
+
+        {loadingStatus && (
             <div className="absolute inset-0 flex items-center justify-center bg-[#0a0a0a] z-50">
                 <div className="flex flex-col items-center">
-                    <Zap className="w-16 h-16 text-[#42a5f5] animate-bounce mb-4" />
-                    <p className="text-[#e3e3e3] text-xl font-bold tracking-widest uppercase">Initializing Gemini Engine</p>
+                    <Loader2 className="w-12 h-12 text-[#42a5f5] animate-spin mb-6" />
+                    <p className="text-[#e3e3e3] text-sm font-bold tracking-[0.3em] uppercase animate-pulse">{loadingStatus}</p>
                 </div>
             </div>
         )}
@@ -485,7 +469,7 @@ const GeminiSlingshot: React.FC = () => {
              <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-[#42a5f5]/20 p-2 rounded-full backdrop-blur-md">
                 <BrainCircuit className="w-6 h-6 text-[#42a5f5] animate-pulse" />
              </div>
-             <p className="mt-8 text-[#42a5f5] font-black text-[10px] tracking-[0.3em] uppercase">Tactical Scan In Progress</p>
+             <p className="mt-8 text-[#42a5f5] font-black text-[10px] tracking-[0.3em] uppercase">Tactical Scan</p>
           </div>
         )}
 
@@ -493,94 +477,90 @@ const GeminiSlingshot: React.FC = () => {
             <div className="bg-black/60 backdrop-blur-xl p-5 rounded-[28px] border border-white/10 shadow-2xl flex items-center gap-4 min-w-[200px]">
                 <div className="bg-[#42a5f5]/20 p-3 rounded-full"><Trophy className="w-6 h-6 text-[#42a5f5]" /></div>
                 <div>
-                    <p className="text-[10px] text-white/50 uppercase tracking-widest font-bold">Current Score</p>
+                    <p className="text-[10px] text-white/50 uppercase tracking-widest font-bold">Score</p>
                     <p className="text-3xl font-black text-white">{score.toLocaleString()}</p>
                 </div>
             </div>
             <div className="bg-white/5 backdrop-blur-lg p-3 rounded-[20px] border border-white/5 flex items-center gap-3">
-                <p className="text-[10px] text-white/40 uppercase tracking-widest font-bold ml-2">Personal Best:</p>
+                <p className="text-[10px] text-white/40 uppercase tracking-widest font-bold ml-2">Best:</p>
                 <p className="text-sm font-bold text-[#ffd54f]">{highScore.toLocaleString()}</p>
             </div>
         </div>
 
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-40">
             <div className="bg-black/80 backdrop-blur-2xl px-8 py-5 rounded-[40px] border border-white/10 shadow-2xl flex items-center gap-5">
-                {availableColors.length === 0 ? <p className="text-sm text-gray-500 uppercase tracking-widest">Ammunition Depleted</p> : (
+                {availableColors.length === 0 ? <p className="text-sm text-gray-500 uppercase tracking-widest">Wait for Respawn</p> : (
                     COLOR_KEYS.filter(c => availableColors.includes(c)).map(color => {
                         const isSelected = selectedColor === color, isRec = aiRecommendedColor === color, conf = COLOR_CONFIG[color];
                         return (
-                            <button key={color} onClick={() => setSelectedColor(color)} className={`relative w-14 h-14 rounded-full transition-all duration-300 transform flex items-center justify-center ${isSelected ? 'scale-125 z-10' : 'opacity-60 grayscale-[0.5] hover:opacity-100 hover:grayscale-0'}`} style={{ background: `radial-gradient(circle at 35% 35%, ${conf.hex}, ${adjustColor(conf.hex, -60)})`, boxShadow: isSelected ? `0 0 30px ${conf.hex}, inset 0 -4px 4px rgba(0,0,0,0.3)` : '0 4px 6px rgba(0,0,0,0.3)' }}>
-                                {isRec && <span className="absolute -top-1 -right-1 w-6 h-6 bg-white text-black text-[10px] font-black flex items-center justify-center rounded-full animate-bounce shadow-xl">!</span>}
-                                {isSelected && <MousePointerClick className="w-6 h-6 text-white/90 drop-shadow-lg" />}
+                            <button key={color} onClick={() => setSelectedColor(color)} className={`relative w-14 h-14 rounded-full transition-all duration-300 transform ${isSelected ? 'scale-125 z-10' : 'opacity-40 hover:opacity-100 hover:scale-110'}`} style={{ background: `radial-gradient(circle at 35% 35%, ${conf.hex}, ${adjustColor(conf.hex, -60)})`, boxShadow: isSelected ? `0 0 30px ${conf.hex}, inset 0 -4px 4px rgba(0,0,0,0.3)` : 'none' }}>
+                                {isRec && <span className="absolute -top-1 -right-1 w-6 h-6 bg-white text-black text-[10px] font-black flex items-center justify-center rounded-full shadow-xl">!</span>}
                             </button>
                         )
                     })
                 )}
             </div>
         </div>
-
-        {!isPinching.current && !isFlying.current && !isAiThinking && (
-            <div className="absolute bottom-28 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
-                <div className="flex items-center gap-3 bg-white/10 px-6 py-2.5 rounded-full border border-white/20 backdrop-blur-md animate-pulse">
-                    <Play className="w-3 h-3 text-[#42a5f5] fill-current" />
-                    <p className="text-white text-[10px] font-bold uppercase tracking-widest">Pinch & Pull to Fire</p>
-                </div>
-            </div>
-        )}
       </div>
 
-      <div className="w-[400px] bg-black/40 backdrop-blur-3xl border-l border-white/5 flex flex-col h-full overflow-hidden shadow-2xl">
-        <div className="p-6 border-b-4 transition-colors duration-500 flex flex-col gap-3" style={{ backgroundColor: '#111', borderColor: aiRecommendedColor ? COLOR_CONFIG[aiRecommendedColor].hex : '#222' }}>
-             <div className="flex items-center justify-between">
+      {/* Side Panel */}
+      <div className="w-[400px] bg-black/40 backdrop-blur-3xl border-l border-white/5 flex flex-col h-full overflow-hidden">
+        <div className="p-6 border-b-4 transition-colors duration-500" style={{ backgroundColor: '#111', borderColor: aiRecommendedColor ? COLOR_CONFIG[aiRecommendedColor].hex : '#222' }}>
+             <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
-                    <BrainCircuit className="w-6 h-6" style={{ color: aiRecommendedColor ? COLOR_CONFIG[aiRecommendedColor].hex : '#42a5f5' }} />
-                    <h2 className="font-black text-xs tracking-[0.2em] uppercase text-white/80">Gemini Strategy</h2>
+                    <BrainCircuit className="w-6 h-6 text-[#42a5f5]" />
+                    <h2 className="font-black text-xs tracking-[0.2em] uppercase text-white/80">Tactical Strategy</h2>
                 </div>
                 {isAiThinking && <Loader2 className="w-5 h-5 animate-spin text-white/30" />}
              </div>
-             <p className="text-white text-lg font-bold leading-tight">{aiHint}</p>
-             {aiRationale && (
-                 <div className="flex gap-3 mt-2 bg-white/5 p-4 rounded-2xl border border-white/5">
-                     <Lightbulb className="w-5 h-5 text-[#ffd54f] shrink-0" />
-                     <p className="text-white/70 text-xs italic leading-relaxed">{aiRationale}</p>
+             
+             {!process.env.API_KEY ? (
+                 <div className="p-4 bg-yellow-500/10 border border-yellow-500/20 rounded-2xl flex gap-3">
+                     <AlertCircle className="w-5 h-5 text-yellow-500 shrink-0" />
+                     <p className="text-[10px] text-yellow-200 uppercase font-bold tracking-wider leading-relaxed">Strategy engine offline. Check environment.</p>
                  </div>
+             ) : (
+                <>
+                    <p className="text-white text-lg font-bold leading-tight mb-4">{aiHint}</p>
+                    {aiRationale && (
+                        <div className="bg-white/5 p-4 rounded-2xl border border-white/5 flex gap-3">
+                            <Lightbulb className="w-5 h-5 text-[#ffd54f] shrink-0" />
+                            <p className="text-white/70 text-xs italic">{aiRationale}</p>
+                        </div>
+                    )}
+                </>
              )}
         </div>
         
         <div className="flex-1 overflow-y-auto p-6 space-y-8">
             <div>
-                <div className="flex items-center gap-2 mb-4 text-white/30 text-[10px] font-black uppercase tracking-[0.2em]"><Eye className="w-3 h-3" /> Live Vision Input</div>
-                <div className="rounded-[24px] overflow-hidden border border-white/10 bg-black relative group shadow-2xl">
-                    {debugInfo?.screenshotBase64 ? <img src={debugInfo.screenshotBase64} alt="AI Vision" className="w-full opacity-70 group-hover:opacity-100 transition-opacity" /> : <div className="h-40 flex items-center justify-center text-white/10 italic text-xs">Waiting for tactical snapshot...</div>}
+                <div className="flex items-center gap-2 mb-4 text-white/30 text-[10px] font-black uppercase tracking-[0.2em]"><Eye className="w-3 h-3" /> Visual Pipeline</div>
+                <div className="rounded-[24px] overflow-hidden border border-white/10 bg-black aspect-video relative">
+                    {debugInfo?.screenshotBase64 ? <img src={debugInfo.screenshotBase64} alt="Tactical Vision" className="w-full h-full object-cover" /> : <div className="h-full flex items-center justify-center text-white/10 italic text-xs">Waiting for tactical feed...</div>}
                 </div>
             </div>
 
             <div>
-                <div className="flex items-center gap-2 mb-4 text-white/30 text-[10px] font-black uppercase tracking-[0.2em]"><Terminal className="w-3 h-3" /> System Telemetry</div>
-                <div className="grid grid-cols-2 gap-3 mb-4">
+                <div className="flex items-center gap-2 mb-4 text-white/30 text-[10px] font-black uppercase tracking-[0.2em]"><Terminal className="w-3 h-3" /> Metadata</div>
+                <div className="grid grid-cols-2 gap-3">
                      <div className="bg-white/5 p-4 rounded-2xl border border-white/5">
-                        <p className="text-[10px] text-white/30 mb-1 font-bold uppercase">Latency</p>
-                        <div className="text-xl text-[#42a5f5] font-black font-mono">{debugInfo?.latency || 0}<span className="text-[10px] ml-1">ms</span></div>
+                        <p className="text-[10px] text-white/30 mb-1 uppercase font-bold">Latency</p>
+                        <div className="text-xl text-[#42a5f5] font-black font-mono">{debugInfo?.latency || 0}ms</div>
                      </div>
                      <div className="bg-white/5 p-4 rounded-2xl border border-white/5">
-                        <p className="text-[10px] text-white/30 mb-1 font-bold uppercase">Matches</p>
-                        <div className="text-xl text-white font-black font-mono">{availableColors.length}</div>
+                        <p className="text-[10px] text-white/30 mb-1 uppercase font-bold">Timestamp</p>
+                        <div className="text-xs text-white/60 font-mono mt-2">{debugInfo?.timestamp || '--:--'}</div>
                      </div>
                 </div>
-                {debugInfo?.rawResponse && (
-                    <div className="bg-black p-4 rounded-2xl border border-white/5 font-mono text-[10px] text-[#42a5f5] h-32 overflow-y-auto whitespace-pre-wrap opacity-60">
-                        {debugInfo.rawResponse}
-                    </div>
-                )}
             </div>
         </div>
         
         <div className="p-6 bg-black/60 border-t border-white/5 text-center">
-            <p className="text-[10px] text-white/20 font-black uppercase tracking-[0.3em]">Deployed with Gemini 3 Flash</p>
+            <p className="text-[10px] text-white/20 font-black uppercase tracking-[0.3em]">Tactical Analysis Engine v1.0</p>
         </div>
       </div>
     </div>
   );
 };
 
-export default GeminiSlingshot;
+export default TacticalSlingshot;
