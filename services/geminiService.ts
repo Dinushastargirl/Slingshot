@@ -1,3 +1,4 @@
+
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -5,15 +6,6 @@
 
 import { GoogleGenAI, Type } from "@google/genai";
 import { StrategicHint, AiResponse, DebugInfo } from "../types";
-
-// Initialize Gemini Client
-let ai: GoogleGenAI | null = null;
-
-if (process.env.API_KEY) {
-    ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-} else {
-    console.error("API_KEY is missing from environment variables.");
-}
 
 const MODEL_NAME = "gemini-3-flash-preview";
 
@@ -29,7 +21,7 @@ export interface TargetCandidate {
 
 export const getStrategicHint = async (
   imageBase64: string,
-  validTargets: TargetCandidate[], // Now contains candidates for ALL colors
+  validTargets: TargetCandidate[],
   dangerRow: number
 ): Promise<AiResponse> => {
   const startTime = performance.now();
@@ -37,24 +29,26 @@ export const getStrategicHint = async (
   // Default debug info container
   const debug: DebugInfo = {
     latency: 0,
-    screenshotBase64: imageBase64, // Keep the raw input for display
+    screenshotBase64: imageBase64,
     promptContext: "",
     rawResponse: "",
     timestamp: new Date().toLocaleTimeString()
   };
 
-  if (!ai) {
+  if (!process.env.API_KEY) {
     return {
-        hint: { message: "API Key missing." },
+        hint: { message: "Environment API Key missing." },
         debug: { ...debug, error: "API Key Missing" }
     };
   }
 
+  // Initialize Gemini Client just-in-time
+  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+
   // Local Heuristic Fallback
   const getBestLocalTarget = (msg: string = "No clear shots—play defensively."): StrategicHint => {
     if (validTargets.length > 0) {
-        // Sort by Total Potential Score (Size * Value) then Height
-        const best = validTargets.sort((a,b) => {
+        const best = [...validTargets].sort((a,b) => {
             const scoreA = a.size * a.pointsPerBubble;
             const scoreB = b.size * b.pointsPerBubble;
             return (scoreB - scoreA) || (a.row - b.row);
@@ -72,7 +66,6 @@ export const getStrategicHint = async (
   };
 
   const hasDirectTargets = validTargets.length > 0;
-
   const targetListStr = hasDirectTargets 
     ? validTargets.map(t => 
         `- OPTION: Select ${t.color.toUpperCase()} (${t.pointsPerBubble} pts/bubble) -> Target [Row ${t.row}, Col ${t.col}]. Cluster Size: ${t.size}. Total Value: ${t.size * t.pointsPerBubble}.`
@@ -89,32 +82,21 @@ export const getStrategicHint = async (
     - Danger Level: ${dangerRow >= 6 ? "CRITICAL (Bubbles near bottom!)" : "Stable"}
     
     ### SCORING RULES
-    - Red: 100 pts
-    - Blue: 150 pts
-    - Green: 200 pts
-    - Yellow: 250 pts
-    - Purple: 300 pts
-    - Orange: 500 pts (High Value Target!)
+    - Red: 100 pts, Blue: 150 pts, Green: 200 pts, Yellow: 250 pts, Purple: 300 pts, Orange: 500 pts.
 
-    ### AVAILABLE MOVES (Validated Clear Shots)
+    ### AVAILABLE MOVES
     ${targetListStr}
 
     ### YOUR TASK
-    Analyze the visual board state. 
-    1. Choose the BEST color for the player to equip.
-    2. Tell them where to shoot that specific color.
-    
-    Prioritize:
-    1. **High Score**: Hitting high-value colors (Orange/Purple) matches.
-    2. **Avalanche**: Hitting high up on the board to drop non-matching bubbles below.
-    3. **Survival**: If Danger is CRITICAL, ignore score and clear the lowest bubbles.
+    Analyze the visual board state and choose the absolute best color and target for the player.
+    Prioritize high-value colors (Orange/Purple) or clearing large clusters to drop bubbles below.
+    If Danger is CRITICAL, prioritize clearing the lowest bubbles.
 
     ### OUTPUT FORMAT
-    Return RAW JSON only. Do not use Markdown. Do not use code blocks.
-    JSON structure:
+    Return RAW JSON only.
     {
-      "message": "Short operational directive (e.g. 'Target the Red Cluster')",
-      "rationale": "One sentence explaining the strategic benefit (e.g. 'This clears 5 bubbles and exposes a high-value Orange target.')",
+      "message": "Short operational directive",
+      "rationale": "One sentence explaining the benefit",
       "recommendedColor": "red|blue|green|yellow|purple|orange",
       "targetRow": integer,
       "targetCol": integer
@@ -122,7 +104,6 @@ export const getStrategicHint = async (
   `;
 
   try {
-    // Strip the data:image/png;base64, prefix if present
     const cleanBase64 = imageBase64.replace(/^data:image\/(png|jpeg|jpg);base64,/, "");
 
     const response = await ai.models.generateContent({
@@ -139,10 +120,9 @@ export const getStrategicHint = async (
         ]
       },
       config: {
-        maxOutputTokens: 2048, // Increased to ensure full JSON response
-        temperature: 0.4,
-        responseMimeType: "application/json" 
-        // NOTE: responseSchema removed to avoid empty/blocked responses
+        maxOutputTokens: 1024,
+        temperature: 0.2,
+        responseMimeType: "application/json"
       }
     });
 
@@ -152,15 +132,6 @@ export const getStrategicHint = async (
     let text = response.text || "{}";
     debug.rawResponse = text;
     
-    // Robust JSON Extraction: 
-    // Isolate the substring between the first '{' and the last '}'
-    const firstBrace = text.indexOf('{');
-    const lastBrace = text.lastIndexOf('}');
-
-    if (firstBrace !== -1 && lastBrace !== -1 && lastBrace > firstBrace) {
-        text = text.substring(firstBrace, lastBrace + 1);
-    } 
-
     try {
         const json = JSON.parse(text);
         debug.parsedResponse = json;
@@ -171,7 +142,7 @@ export const getStrategicHint = async (
         if (!isNaN(r) && !isNaN(c) && json.recommendedColor) {
             return {
                 hint: {
-                    message: json.message || "Good shot available!",
+                    message: json.message || "Strategic shot detected.",
                     rationale: json.rationale,
                     targetRow: r,
                     targetCol: c,
@@ -186,14 +157,12 @@ export const getStrategicHint = async (
         };
 
     } catch (e: any) {
-        console.warn("Failed to parse Gemini JSON:", text);
         return {
             hint: getBestLocalTarget("AI response parse error"),
             debug: { ...debug, error: `JSON Parse Error: ${e.message}` }
         };
     }
   } catch (error: any) {
-    console.error("Gemini API Error:", error);
     const endTime = performance.now();
     debug.latency = Math.round(endTime - startTime);
     return {
